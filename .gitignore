@@ -16,3 +16,6 @@ models/*.pth
 
 # Notebook checkpoints
 .ipynb_checkpoints/
+
+# Local AI assistant instructions
+AGENTS.md
