@@ -1,0 +1,18 @@
+# Local environment
+.venv/
+.env
+
+# Book photographs and datasets
+data/raw/
+data/processed/
+data/annotations/
+
+# Trained model weights
+models/*.pt
+models/*.pth
+
+# macOS
+.DS_Store
+
+# Notebook checkpoints
+.ipynb_checkpoints/
