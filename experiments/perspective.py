@@ -69,4 +69,14 @@ cv2.imwrite(
     corrected
 )
 
+saved = cv2.imwrite(
+    "data/processed/page_058_corrected.png",
+    corrected
+)
+
+if not saved:
+    raise OSError("Failed to save corrected image")
+
+print("Corrected image saved successfully")
+
 plt.show()
