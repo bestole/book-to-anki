@@ -96,15 +96,42 @@ PyTorch, the planner tests run and the CNN tests skip.
 To inspect the raw scores, pass a nonempty 2D `uint8` NumPy array to the Python API.
 
 ```python
-import cv2
-from src.detectors.cnn_detector import load_model, predict
+from src.detectors.cnn_detector import load_model, load_page, predict
 
-page = cv2.imread("page.png", cv2.IMREAD_GRAYSCALE)
+page = load_page("page.png")
 model = load_model("models/underline.pt")
 result = predict(page, model)
 print(result.logits.shape, result.logits.dtype)  # page.shape, float32
 print(result.mask.shape, result.mask.dtype)      # page.shape, bool
 ```
+
+### Compare predictions on a photograph
+
+From the repository root, supply an 8-bit image and a compatible local checkpoint.
+Both CNN commands use `load_page` to decode color and then convert to grayscale.
+This keeps the pixels identical across commands, including for color JPEGs.
+The visualizer defaults to `models/underline.pt`. Use `--weights` for another path.
+
+```bash
+python -B -m experiments.visualize_cnn page.png
+python -B -m experiments.visualize_cnn page.png --weights models/other.pt
+```
+
+The default run evaluates the full image. To reproduce the page 58 comparison
+with the original crop, add `--crop LEFT TOP RIGHT BOTTOM`. The right and bottom
+edges are exclusive. Use the same local weights for both commands.
+
+```bash
+python -B -m experiments.visualize_cnn data/raw/eugenie_grandet/page_058.jpg \
+  --weights models/underline.pt --crop 190 280 870 1360
+```
+
+Each run prints a new directory under `data/processed/cnn_eval/`. Open
+`full/comparison.png` and, when requested, `crop/comparison.png` to compare
+the input, binary mask, red overlay and sigmoid heatmap. The legend sits
+below the image. Narrow images have extra white space on the right, with
+the first pixel still at (0, 0). The `diagnostics.json` file records paths,
+dimensions, timings, agreement between inference plans and any crop transform.
 
 ### From pixels to a mask
 

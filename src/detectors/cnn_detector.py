@@ -1,6 +1,8 @@
 """Offline, pre-OCR underline segmentation on a grayscale page."""
 
 import argparse
+import pickle
+import struct
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -8,6 +10,7 @@ import cv2
 import numpy as np
 import torch
 
+from ..preprocessing import to_grayscale
 from .regions import DEFAULT_PLAN, GRID, plan_bands
 from .unet import TinyUNet
 
@@ -28,10 +31,32 @@ class Prediction:
         return self.logits >= 0
 
 
+def load_page(path: str | Path) -> np.ndarray:
+    """Decode color before converting to grayscale, without silently reducing bit depth."""
+    image = cv2.imread(str(path), cv2.IMREAD_COLOR | cv2.IMREAD_ANYDEPTH)
+    if image is None or image.dtype != np.uint8:
+        raise ValueError(f"Expected a readable 8-bit image at {path}")
+    return to_grayscale(image)
+
+
 def load_model(weights: str | Path) -> TinyUNet:
     """Load compatible local weights on the CPU."""
+    try:
+        state = torch.load(weights, map_location="cpu", weights_only=True)
+    except OSError as error:
+        raise ValueError(f"Cannot read checkpoint {weights}: {error}") from error
+    # The weights-only reader can also fail while unpacking truncated binary fields.
+    except (
+        EOFError, pickle.UnpicklingError, struct.error, RuntimeError,
+        IndexError, KeyError, ValueError, TypeError, AttributeError,
+    ) as error:
+        raise ValueError(f"Invalid or corrupt PyTorch checkpoint: {weights}") from error
+
     model = TinyUNet()
-    model.load_state_dict(torch.load(weights, map_location="cpu", weights_only=True))
+    try:
+        model.load_state_dict(state)
+    except (RuntimeError, TypeError, AttributeError) as error:
+        raise ValueError(f"Expected a TinyUNet state dictionary in checkpoint {weights}") from error
     return model.eval()
 
 
@@ -80,13 +105,8 @@ def main(argv=None):
 
     if args.output.suffix.lower() != ".png" or args.output.exists():
         parser.error("Choose a new output path ending in .png")
-    if not args.weights.is_file():
-        parser.error("Provide a local weights file")
-    page = cv2.imread(str(args.image), cv2.IMREAD_GRAYSCALE | cv2.IMREAD_ANYDEPTH)
-    if page is None or page.dtype != np.uint8:
-        parser.error("Expected a readable 8-bit image")
-
     try:
+        page = load_page(args.image)
         prediction = predict(page, load_model(args.weights), args.plan)
     except ValueError as error:
         parser.error(str(error))
