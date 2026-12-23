@@ -2,7 +2,7 @@
 
 When I read French novels, I underline unfamiliar words in black pen and later copy them into Anki by hand. I’m building Book-to-Anki so I can photograph a page and turn each marked word or phrase into a flashcard with its original sentence.
 
-**Current status** — The Python prototype runs locally. It locates printed French words and shows how much of the handwriting survives when each word is cropped. Automatic underline detection and Anki export are still in development.
+**Current status** — The Python prototype runs locally. It locates printed French words and shows how much of the handwriting survives when each word is cropped. A separate optional CNN predicts underline pixels before OCR. Its accuracy on real handwriting is unknown. Anki export is still in development.
 
 ## Why the crop matters
 
@@ -67,6 +67,85 @@ Leave `use_perspective = False` in `main.py` for the original crop. Set it to `T
 - **Plot windows** — The first compares padding for selected words. Close it to see the full overlay.
 
 If you see `No target words found in OCR results`, check the terminal for the spellings Tesseract returned. Copy a few into `target_words` and rerun. The script saves the box overlay before checking for matches.
+
+## Predict underlines before OCR
+
+The optional detector accepts an entire page without words or boxes. It runs offline on
+the CPU. The [OpenCV baseline](src/detectors/opencv_detector.py) still works on word
+crops, and `main.py` still runs the OCR experiment. Neither requires PyTorch.
+
+Use the project's existing NumPy and OpenCV packages. For the CNN, add PyTorch
+(tested with 2.9.1 on Python 3.12). For offline setup, put the matching CPU wheel
+and its dependencies in a local directory such as `wheels/`. Supply a trusted local
+TinyUNet state dictionary, a mapping from layer names to learned tensors. Weights
+are separate from the repository. The command never fetches them.
+
+```bash
+python -m pip install --no-index --find-links wheels torch==2.9.1
+python -B -m unittest discover -v
+python -B -m src.detectors.cnn_detector page.png models/underline.pt mask.png
+python -B -m src.detectors.cnn_detector page.png models/underline.pt whole.png --plan page
+```
+
+Replace the example paths with yours. Start with a cropped 8-bit page at its original
+scale. The CLI reads it in grayscale and creates a new 8-bit PNG with 0 for background
+and 255 for predicted ink. It refuses to replace a file. Whole-page inference uses
+more memory on tall pages. Tests generate their own inputs and weights. Without
+PyTorch, the planner tests run and the CNN tests skip.
+
+To inspect the raw scores, pass a nonempty 2D `uint8` NumPy array to the Python API.
+
+```python
+import cv2
+from src.detectors.cnn_detector import load_model, predict
+
+page = cv2.imread("page.png", cv2.IMREAD_GRAYSCALE)
+model = load_model("models/underline.pt")
+result = predict(page, model)
+print(result.logits.shape, result.logits.dtype)  # page.shape, float32
+print(result.mask.shape, result.mask.dtype)      # page.shape, bool
+```
+
+### From pixels to a mask
+
+1. [Inference](src/detectors/cnn_detector.py) uses `cv2.copyMakeBorder` to repeat up
+   to three edge rows and columns at the bottom and right. Two rounds of halving
+   require multiples of four so that doubling restores the same sizes. The origin
+   stays fixed. `torch.from_numpy` wraps the pixels as a tensor. Converting to float
+   and dividing by 255 maps black to 0 and white to 1. Two leading dimensions
+   represent one image and one grayscale channel.
+2. [TinyUNet](src/detectors/unet.py) slides learned 3×3 filters over neighborhoods
+   (`Conv2d`). Each channel records a different pattern. `ReLU` sets negative
+   responses to zero. `max_pool2d` keeps the strongest response in each 2×2 group,
+   so deeper layers can see a wider area. On the way back up, `interpolate` repeats
+   values to double the resolution and `torch.cat` joins them with the earlier
+   fine detail. These connections help position thin strokes. A final 1×1 filter
+   combines the channels into one signed score, or **logit**, per pixel.
+3. The [planner](src/detectors/regions.py) uses the full width. The default
+   `fixed128` keeps 128 rows per strip or fewer at the end. It reads up to 24
+   extra rows on each side so predictions near a cut can use real neighbors.
+   Discarding the outer predictions avoids using scores that saw an artificial
+   boundary. Aligned starts keep the same groups of four rows as `page`.
+   Recheck both the context and grid if the network changes.
+4. Inference joins the central scores, trims the padding, and exposes the
+   **segmentation mask** as `logits >= 0`. This is equivalent to applying a
+   sigmoid and testing for at least 0.5. The raw logits remain available.
+   A high score alone gives no guarantee of accuracy on real photos.
+
+For a 259-row page, padding adds one row. A stroke crossing row 128 is visible
+in both of the first two inputs. The first supplies row 127. The second supplies
+rows 128 and 129 from its local rows 24 and 25. All ranges exclude the stop.
+
+```text
+Read page rows    Keep page rows   Take local rows
+  0..152            0..128           0..128
+104..260          128..256          24..152
+232..260          256..260          24..28
+```
+
+Trimming removes row 259, leaving the original rows 0 through 258.
+Agreement with whole-page inference checks assembly. Measuring handwriting
+accuracy requires independently reviewed real pages.
 
 ## Roadmap
 
